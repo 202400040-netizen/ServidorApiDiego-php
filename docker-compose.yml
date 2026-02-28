@@ -1,31 +1,16 @@
-services:
-  nginx:
-    image: nginx:latest
-    container_name: api-nginx
-    ports:
-      - "8080:80"
-    volumes:
-      - ./src:/var/www/html
-      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf
-    depends_on:
-      - php
+version: "3.9"
 
-  php:
+services:
+  app:
     build:
-      context: ./php
-    container_name: php-fpm
+      context: .
+    container_name: php-api
+    ports:
+      - "8080:8080"
     volumes:
       - ./src:/var/www/html
       - ./data:/var/www/data
     environment:
       SQLITE_PATH: /var/www/data/database.sqlite
-
-  swagger-ui:
-    image: swaggerapi/swagger-ui
-    container_name: swagger-ui
-    environment:
-      SWAGGER_JSON: /openapi.yaml
-    volumes:
-      - ./swagger/openapi.yaml:/openapi.yaml
-    ports:
-      - "8081:8080"
+    # Comando para desarrollo (con reload)
+    command: php -S 0.0.0.0:8080 -t /var/www/html /var/www/html/router.php

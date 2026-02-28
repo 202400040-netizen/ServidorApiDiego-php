@@ -11,17 +11,20 @@ require_once "middleware.php";
 require_once "jwt.php";
 
 /* Conexión a la base de datos SQLite */
-$dbPath = getenv('SQLITE_PATH');
+$dbPath = getenv('SQLITE_PATH') ?: __DIR__ . '/data/database.sqlite';
+if (!file_exists($dbPath)) {
+    if (!is_dir(dirname($dbPath))) mkdir(dirname($dbPath), 0777, true);
+    touch($dbPath);
+}
 $db = new PDO("sqlite:$dbPath");
 $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 
-/* Crea la tabla de usuarios si no existe */
+/* Crea la tabla de usuarios si no existe (sin columna role) */
 $db->exec("
     CREATE TABLE IF NOT EXISTS usuarios (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         email TEXT UNIQUE NOT NULL,
         password TEXT NOT NULL,
-        role TEXT NOT NULL DEFAULT 'user',
         creado_en DATETIME DEFAULT CURRENT_TIMESTAMP
     )
 ");
@@ -40,6 +43,8 @@ $uri = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $method = $_SERVER['REQUEST_METHOD'];
 $data = json_decode(file_get_contents("php://input"), true);
 
+/* ====================== RUTAS ====================== */
+
 /* Registro de usuario */
 if ($uri === '/register' && $method === 'POST') {
     $hash = password_hash($data['password'], PASSWORD_BCRYPT);
@@ -56,26 +61,21 @@ if ($uri === '/register' && $method === 'POST') {
     exit;
 }
 
-/* Inicio de sesión y generación de token */
+/* Login y generación de token */
 if ($uri === '/login' && $method === 'POST') {
-    $stmt = $db->prepare(
-        "SELECT * FROM usuarios WHERE email = :email"
-    );
+    $stmt = $db->prepare("SELECT * FROM usuarios WHERE email = :email");
     $stmt->execute(['email' => $data['email']]);
     $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
-    /* Verifica credenciales */
     if (!$user || !password_verify($data['password'], $user['password'])) {
         http_response_code(401);
         echo json_encode(["error" => "Credenciales incorrectas"]);
         exit;
     }
 
-    /* Crea el token JWT con expiración de 1 hora */
     $token = createJWT([
         "user_id" => $user['id'],
         "email" => $user['email'],
-        "role" => $user['role'],
         "exp" => time() + 3600
     ]);
 
@@ -83,70 +83,49 @@ if ($uri === '/login' && $method === 'POST') {
     exit;
 }
 
-/* Devuelve datos del usuario autenticado */
+/* Usuario autenticado */
 if ($uri === '/me' && $method === 'GET') {
     $user = requireAuth();
-
     echo json_encode([
         "id" => $user['user_id'],
-        "email" => $user['email'],
-        "role" => $user['role']
+        "email" => $user['email']
     ]);
     exit;
 }
 
-/* Lista todos los usuarios solo para admin */
-if ($uri === '/usuarios' && $method === 'GET') {
-    requireAdmin();
-
-    $stmt = $db->query("SELECT id, email, role, creado_en FROM usuarios");
-    echo json_encode($stmt->fetchAll(PDO::FETCH_ASSOC));
-    exit;
-}
-
-/* Obtiene todos los mensajes */
+/* Lista todos los mensajes (público) */
 if ($uri === '/' && $method === 'GET') {
     $stmt = $db->query("SELECT * FROM mensajes ORDER BY id DESC");
     echo json_encode($stmt->fetchAll(PDO::FETCH_ASSOC));
     exit;
 }
 
-/* Crea un mensaje (requiere autenticación) */
+/* Crear mensaje (requiere autenticación) */
 if ($uri === '/' && $method === 'POST') {
     requireAuth();
-
-    $stmt = $db->prepare(
-        "INSERT INTO mensajes (texto) VALUES (:texto)"
-    );
+    $stmt = $db->prepare("INSERT INTO mensajes (texto) VALUES (:texto)");
     $stmt->execute(['texto' => $data['texto']]);
-
     echo json_encode(["ok" => true]);
     exit;
 }
 
-/* Actualiza un mensaje por ID (requiere autenticación) */
+/* Actualizar mensaje por ID (requiere autenticación) */
 if (preg_match('#^/mensajes/(\d+)$#', $uri, $m) && $method === 'PATCH') {
     requireAuth();
-
-    $stmt = $db->prepare(
-        "UPDATE mensajes SET texto = :texto WHERE id = :id"
-    );
+    $stmt = $db->prepare("UPDATE mensajes SET texto = :texto WHERE id = :id");
     $stmt->execute([
         'texto' => $data['texto'],
         'id' => $m[1]
     ]);
-
     echo json_encode(["ok" => true]);
     exit;
 }
 
-/* Elimina un mensaje por ID (solo admin) */
+/* Eliminar mensaje por ID (requiere autenticación) */
 if (preg_match('#^/mensajes/(\d+)$#', $uri, $m) && $method === 'DELETE') {
-    requireAdmin();
-
+    requireAuth(); // Ahora solo requiere autenticación, no admin
     $stmt = $db->prepare("DELETE FROM mensajes WHERE id = :id");
     $stmt->execute(['id' => $m[1]]);
-
     echo json_encode(["ok" => true]);
     exit;
 }
